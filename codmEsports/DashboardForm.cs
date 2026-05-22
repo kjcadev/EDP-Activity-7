@@ -23,8 +23,6 @@ namespace codmeis
         public DashboardForm()
         {
             InitializeComponent();
-            cmbMatchTeam1.SelectedIndexChanged += cmbMatchTeam1_SelectedIndexChanged;
-            cmbMatchTeam2.SelectedIndexChanged += cmbMatchTeam2_SelectedIndexChanged;
             LoadDashboardData();
             LoadComboBoxes();
 
@@ -86,23 +84,18 @@ namespace codmeis
             cmbMatchTeam2.DataSource = programs;
             cmbMatchTeam2.DisplayMember = "program_code";
             cmbMatchTeam2.ValueMember = "program_id";
-            cmbMatchWinner.DataSource = programs.Copy();
-            cmbMatchWinner.DisplayMember = "program_code";
-            cmbMatchWinner.ValueMember = "program_id";
 
             // Load programs for player registration
             cmbPlayerProgram.DataSource = programs.Copy();
             cmbPlayerProgram.DisplayMember = "program_code";
             cmbPlayerProgram.ValueMember = "program_id";
 
-            // Load match selection combo for winner recording
-            LoadMatchSelectionCombo();
-
             // Load tournaments for match scheduling
             DataTable tournaments = db.ExecuteQuery("SELECT tournament_id, tournament_name FROM tournaments");
             cmbMatchTournament.DataSource = tournaments;
             cmbMatchTournament.DisplayMember = "tournament_name";
             cmbMatchTournament.ValueMember = "tournament_id";
+            cmbMatchTournament.DropDownStyle = ComboBoxStyle.DropDownList;
         }
 
         private void LoadTournaments(string searchTerm = "")
@@ -140,7 +133,7 @@ namespace codmeis
             }
         }
 
-        private void LoadMatches()
+        private void LoadMatches(string searchTerm = "")
         {
             string query = @"SELECT 
                         m.match_id AS 'ID',
@@ -149,35 +142,44 @@ namespace codmeis
                         p2.program_code AS 'Team 2',
                         DATE_FORMAT(m.match_date, '%Y-%m-%d') AS 'Match Date',
                         COALESCE(pw.program_code, 'TBD') AS 'Winner'
-                     FROM matches m                     JOIN tournaments t ON m.tournament_id = t.tournament_id
+                     FROM matches m
+                     JOIN tournaments t ON m.tournament_id = t.tournament_id
                      JOIN programs p1 ON m.program1_id = p1.program_id
                      JOIN programs p2 ON m.program2_id = p2.program_id
-                     LEFT JOIN programs pw ON m.winning_program_id = pw.program_id
-                     ORDER BY m.match_date DESC";
+                     LEFT JOIN programs pw ON m.winning_program_id = pw.program_id";
 
-            dgvMatches.DataSource = db.ExecuteQuery(query);
+            if (!string.IsNullOrWhiteSpace(searchTerm))
+                query += " WHERE t.tournament_name LIKE @search OR p1.program_code LIKE @search OR p2.program_code LIKE @search";
 
-            // Color winner column
+            query += " ORDER BY m.match_date DESC";
+
+            DataTable dt;
+            if (!string.IsNullOrWhiteSpace(searchTerm))
+            {
+                MySqlParameter[] param = { new MySqlParameter("@search", $"%{searchTerm}%") };
+                dt = db.ExecuteQuery(query, param);
+            }
+            else
+                dt = db.ExecuteQuery(query);
+
+            dgvMatches.DataSource = dt;
+
+            // Colour winner column
             if (dgvMatches.Columns.Contains("Winner"))
             {
                 foreach (DataGridViewRow row in dgvMatches.Rows)
                 {
-                    if (row.Cells["Winner"].Value != null)
+                    object winnerValue = row.Cells["Winner"].Value;
+                    string winner = winnerValue != null ? winnerValue.ToString() : "TBD";
+                    if (winner != "TBD")
                     {
-                        string winnerValue = row.Cells["Winner"].Value.ToString();
-
-                        if (winnerValue != "TBD")
-                        {
-                            // Winner exists - Green and Bold
-                            row.Cells["Winner"].Style.ForeColor = Color.Green;
-                            row.Cells["Winner"].Style.Font = new Font("Arial", 9, FontStyle.Bold);
-                        }
-                        else
-                        {
-                            // No winner yet - Red and Italic
-                            row.Cells["Winner"].Style.ForeColor = Color.Red;
-                            row.Cells["Winner"].Style.Font = new Font("Arial", 9, FontStyle.Italic);
-                        }
+                        row.Cells["Winner"].Style.ForeColor = Color.Green;
+                        row.Cells["Winner"].Style.Font = new Font("Arial", 9, FontStyle.Bold);
+                    }
+                    else
+                    {
+                        row.Cells["Winner"].Style.ForeColor = Color.Red;
+                        row.Cells["Winner"].Style.Font = new Font("Arial", 9, FontStyle.Italic);
                     }
                 }
             }
@@ -371,109 +373,22 @@ namespace codmeis
             }
         }
 
-        // Matches tab
-        private void LoadMatchSelectionCombo()
-        {
-            string query = @"SELECT 
-                        m.match_id, 
-                        CONCAT('ID: ', m.match_id, ' - ', 
-                               p1.program_code, ' vs ', p2.program_code, 
-                               ' (', DATE_FORMAT(m.match_date, '%Y-%m-%d'), ') - Winner: ',
-                               COALESCE(pw.program_code, 'TBD')) AS DisplayText
-                     FROM matches m
-                     JOIN programs p1 ON m.program1_id = p1.program_id
-                     JOIN programs p2 ON m.program2_id = p2.program_id
-                     LEFT JOIN programs pw ON m.winning_program_id = pw.program_id
-                     ORDER BY m.match_date DESC";
 
-            DataTable dt = db.ExecuteQuery(query);
-            cmbMatchSelect.DataSource = dt;
-            cmbMatchSelect.DisplayMember = "DisplayText";
-            cmbMatchSelect.ValueMember = "match_id";
-        }
+        // Matches tab
 
         private void ClearMatchForm()
         {
-            cmbMatchTournament.SelectedIndex = 0;
+            if (cmbMatchTournament.Items.Count > 0) cmbMatchTournament.SelectedIndex = 0;
             if (cmbMatchTeam1.Items.Count > 0) cmbMatchTeam1.SelectedIndex = 0;
             if (cmbMatchTeam2.Items.Count > 1) cmbMatchTeam2.SelectedIndex = 1;
             dtpMatchDate.Value = DateTime.Now;
-            if (cmbMatchSelect.Items.Count > 0) cmbMatchSelect.SelectedIndex = -1;
-            if (cmbMatchWinner.Items.Count > 0) cmbMatchWinner.SelectedIndex = 0;
-
             selectedMatchId = 0;
-            lblMatchSelectedId.Text = "Selected Match: None";
-        }
+            lblMatchSelectedId.Text = "Selected ID: None";
+            btnMatchUpdate.Enabled = false;
+            btnMatchDelete.Enabled = false;
+            btnMatchSave.Text = "SAVE";
 
-        private void cmbMatchSelect_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            if (cmbMatchSelect.SelectedItem != null)
-            {
-                DataRowView selected = (DataRowView)cmbMatchSelect.SelectedItem;
-
-                selectedMatchId = Convert.ToInt32(selected["match_id"]);
-
-                string displayText = selected["DisplayText"].ToString();
-
-                if (!displayText.Contains("TBD"))
-                {
-                    int winnerStart = displayText.IndexOf("Winner: ") + 8;
-                    string winner = displayText.Substring(winnerStart);
-                    cmbMatchWinner.Text = winner;
-                }
-
-                lblMatchSelectedId.Text = $"Selected Match: ID {selectedMatchId}";
-            }
-        }
-
-        private void btnMatchRecordWinner_Click(object sender, EventArgs e)
-        {
-            int matchId = selectedMatchId;
-
-            if (matchId == 0 && cmbMatchSelect.SelectedValue != null)
-            {
-                matchId = Convert.ToInt32(cmbMatchSelect.SelectedValue);
-            }
-
-            if (matchId == 0)
-            {
-                MessageBox.Show("Please select a match from the list first.", "No Selection",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            if (cmbMatchWinner.SelectedValue == null)
-            {
-                MessageBox.Show("Please select a winner.", "No Winner Selected",
-                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            string checkQuery = "SELECT winning_program_id FROM matches WHERE match_id = @id";
-            MySqlParameter[] checkParam = { new MySqlParameter("@id", matchId) };
-            DataTable dt = db.ExecuteQuery(checkQuery, checkParam);
-
-            if (dt.Rows.Count > 0 && dt.Rows[0]["winning_program_id"] != DBNull.Value)
-            {
-                DialogResult confirm = MessageBox.Show("This match already has a winner. Overwrite?",
-                    "Warning", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-                if (confirm != DialogResult.Yes)
-                    return;
-            }
-
-            string query = "UPDATE matches SET winning_program_id = @winner WHERE match_id = @id";
-            MySqlParameter[] param = {
-        new MySqlParameter("@winner", cmbMatchWinner.SelectedValue),
-        new MySqlParameter("@id", matchId)
-    };
-
-            db.ExecuteNonQuery(query, param);
-            MessageBox.Show("Winner recorded successfully!", "Success",
-                MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-            LoadMatches();
-            LoadMatchSelectionCombo();
-            ClearMatchForm();
+            UpdateWinnerComboItems();
         }
 
         private void dtpMatchDate_ValueChanged(object sender, EventArgs e)
@@ -481,64 +396,230 @@ namespace codmeis
 
         }
 
-        private void btnMatchSchedule_Click(object sender, EventArgs e)
-        {
-            if (cmbMatchTeam1.SelectedValue == cmbMatchTeam2.SelectedValue)
-            {
-                MessageBox.Show("Team 1 and Team 2 cannot be the same!", "Error", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return;
-            }
-
-            string query = @"INSERT INTO matches (tournament_id, program1_id, program2_id, match_date) 
-                     VALUES (@tour, @t1, @t2, @date)";
-            MySqlParameter[] param = {
-        new MySqlParameter("@tour", cmbMatchTournament.SelectedValue),
-        new MySqlParameter("@t1", cmbMatchTeam1.SelectedValue),
-        new MySqlParameter("@t2", cmbMatchTeam2.SelectedValue),
-        new MySqlParameter("@date", dtpMatchDate.Value)
-    };
-
-            db.ExecuteNonQuery(query, param);
-            MessageBox.Show("Match scheduled successfully!", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
-
-            LoadMatches();
-            LoadMatchSelectionCombo();
-            LoadStatsCards();
-            ClearMatchForm();
-        }
-
         private void dgvMatches_CellContentClick(object sender, DataGridViewCellEventArgs e)
         {
             if (e.RowIndex >= 0)
             {
                 DataGridViewRow row = dgvMatches.Rows[e.RowIndex];
-
                 selectedMatchId = Convert.ToInt32(row.Cells["ID"].Value);
+                cmbMatchTournament.Text = row.Cells["Tournament"].Value.ToString();
+                cmbMatchTeam1.Text = row.Cells["Team 1"].Value.ToString();
+                cmbMatchTeam2.Text = row.Cells["Team 2"].Value.ToString();
+                dtpMatchDate.Value = Convert.ToDateTime(row.Cells["Match Date"].Value);
 
-                string team1 = row.Cells["Team 1"].Value.ToString();
-                string team2 = row.Cells["Team 2"].Value.ToString();
-                string currentWinner = row.Cells["Winner"].Value.ToString();
+                UpdateWinnerComboItems();
 
-                lblMatchSelectedId.Text = $"Selected Match: ID {selectedMatchId} | {team1} vs {team2}";
+                string winner = row.Cells["Winner"].Value.ToString();
+                if (winner != "TBD" && cmbMatchWinner.Items.Contains(winner))
+                    cmbMatchWinner.Text = winner;
+                else
+                    cmbMatchWinner.SelectedIndex = 0;
 
-                if (cmbMatchSelect != null && cmbMatchSelect.Items.Count > 0)
+                lblMatchSelectedId.Text = $"Selected ID: {selectedMatchId}";
+                btnMatchUpdate.Enabled = true;
+                btnMatchDelete.Enabled = true;
+                btnMatchSave.Text = "UPDATE";
+            }
+        }
+
+        private void cmbMatchTeam1_SelectionChangeCommitted(object sender, EventArgs e)
+        {
+            if (cmbMatchTeam1.SelectedValue != null && cmbMatchTeam2.SelectedValue != null &&
+        cmbMatchTeam1.SelectedValue == cmbMatchTeam2.SelectedValue)
+            {
+                MessageBox.Show("Team 1 and Team 2 cannot be the same. Please choose a different team.", "Invalid Selection",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // Revert Team2 to the first item that is not equal to Team1
+                foreach (var item in cmbMatchTeam2.Items)
                 {
-                    for (int i = 0; i < cmbMatchSelect.Items.Count; i++)
+                    if (cmbMatchTeam2.GetItemText(item) != cmbMatchTeam1.Text)
                     {
-                        DataRowView item = cmbMatchSelect.Items[i] as DataRowView;
-                        if (item != null && Convert.ToInt32(item["match_id"]) == selectedMatchId)
-                        {
-                            cmbMatchSelect.SelectedIndex = i;
-                            break;
-                        }
+                        cmbMatchTeam2.SelectedItem = item;
+                        break;
                     }
                 }
+            }
+            UpdateWinnerComboItems();
+        }
 
-                if (currentWinner != "TBD" && cmbMatchWinner != null)
+        private void cmbMatchTeam2_SelectionChangeCommitted(object sender, EventArgs e)
+        {
+            if (cmbMatchTeam1.SelectedValue != null && cmbMatchTeam2.SelectedValue != null &&
+        cmbMatchTeam1.SelectedValue == cmbMatchTeam2.SelectedValue)
+            {
+                MessageBox.Show("Team 1 and Team 2 cannot be the same. Please choose a different team.", "Invalid Selection",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                foreach (var item in cmbMatchTeam1.Items)
                 {
-                    cmbMatchWinner.Text = currentWinner;
+                    if (cmbMatchTeam1.GetItemText(item) != cmbMatchTeam2.Text)
+                    {
+                        cmbMatchTeam1.SelectedItem = item;
+                        break;
+                    }
                 }
             }
+            UpdateWinnerComboItems();
+        }
+
+
+        // new Match tab components and methods
+        private void cmbMatchTournament_SelectedIndexChanged(object sender, EventArgs e)
+        {
+
+        }
+
+        private void cmbMatchWinner_SelectedIndexChanged(object sender, EventArgs e)
+        {
+
+        }
+
+        private void btnMatchSave_Click(object sender, EventArgs e)
+        {
+            // ---- Tournament must be selected (DropDownList guarantees a valid ID) ----
+            if (cmbMatchTournament.SelectedValue == null)
+            {
+                MessageBox.Show("Please select a tournament.", "Validation Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            object tournamentId = cmbMatchTournament.SelectedValue;
+
+            // ---- Teams validation ----
+            if (cmbMatchTeam1.SelectedValue == null || cmbMatchTeam2.SelectedValue == null)
+            {
+                MessageBox.Show("Please select both teams.", "Validation Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (cmbMatchTeam1.SelectedValue == cmbMatchTeam2.SelectedValue)
+            {
+                MessageBox.Show("Team 1 and Team 2 cannot be the same!", "Validation Error",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (selectedMatchId == 0) // ADD new match (winner = NULL)
+            {
+                string query = @"INSERT INTO matches (tournament_id, program1_id, program2_id, match_date)
+                         VALUES (@tour, @t1, @t2, @date)";
+                MySqlParameter[] param = {
+                    new MySqlParameter("@tour", tournamentId),
+                    new MySqlParameter("@t1", cmbMatchTeam1.SelectedValue),
+                    new MySqlParameter("@t2", cmbMatchTeam2.SelectedValue),
+                    new MySqlParameter("@date", dtpMatchDate.Value)
+                };
+                db.ExecuteNonQuery(query, param);
+                MessageBox.Show("Match scheduled successfully!", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            else // UPDATE – record winner (only winner is required, but we allow other changes as well)
+            {
+                string selectedWinner = cmbMatchWinner.SelectedItem?.ToString();
+                object winnerId = DBNull.Value;
+                if (selectedWinner != null && selectedWinner != "TBD")
+                {
+                    DataTable programs = db.ExecuteQuery("SELECT program_id FROM programs WHERE program_code = @code",
+                        new MySqlParameter[] { new MySqlParameter("@code", selectedWinner) });
+                    if (programs.Rows.Count > 0)
+                        winnerId = programs.Rows[0]["program_id"];
+                }
+
+                string query = @"UPDATE matches SET
+                         tournament_id = @tour,
+                         program1_id = @t1,
+                         program2_id = @t2,
+                         match_date = @date,
+                         winning_program_id = @winner
+                         WHERE match_id = @id";
+                MySqlParameter[] param = {
+                    new MySqlParameter("@tour", tournamentId),
+                    new MySqlParameter("@t1", cmbMatchTeam1.SelectedValue),
+                    new MySqlParameter("@t2", cmbMatchTeam2.SelectedValue),
+                    new MySqlParameter("@date", dtpMatchDate.Value),
+                    new MySqlParameter("@winner", winnerId),
+                    new MySqlParameter("@id", selectedMatchId)
+                };
+                db.ExecuteNonQuery(query, param);
+                MessageBox.Show("Match updated successfully!", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+
+            ClearMatchForm();
+            LoadMatches();
+            LoadStatsCards();
+        }
+
+        private void btnMatchAdd_Click(object sender, EventArgs e)
+        {
+            ClearMatchForm();
+            cmbMatchTournament.Focus();
+            btnMatchSave.Text = "SAVE";
+        }
+
+        private void btnMatchUpdate_Click(object sender, EventArgs e)
+        {
+            if (selectedMatchId == 0)
+            {
+                MessageBox.Show("Please select a match from the list first.", "No Selection",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            btnMatchSave.Text = "UPDATE";
+        }
+
+        private void btnMatchDelete_Click(object sender, EventArgs e)
+        {
+            if (selectedMatchId == 0)
+            {
+                MessageBox.Show("Please select a match to delete.", "No Selection",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            DialogResult confirm = MessageBox.Show("Delete this match?", "Confirm Delete",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (confirm == DialogResult.Yes)
+            {
+                db.ExecuteNonQuery("DELETE FROM matches WHERE match_id = @id",
+                    new MySqlParameter[] { new MySqlParameter("@id", selectedMatchId) });
+                MessageBox.Show("Match deleted!", "Success", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ClearMatchForm();
+                LoadMatches();
+                LoadStatsCards();
+            }
+        }
+
+        private void txtMatchSearch_TextChanged(object sender, EventArgs e)
+        {
+            LoadMatches(txtMatchSearch.Text);
+        }
+
+        private void btnMatchSearch_Click(object sender, EventArgs e)
+        {
+            LoadMatches(txtMatchSearch.Text);
+        }
+
+        private void btnMatchClear_Click(object sender, EventArgs e)
+        {
+            ClearMatchForm();
+        }
+
+        private void btnMatchRefresh_Click(object sender, EventArgs e)
+        {
+            txtMatchSearch.Clear();
+            LoadMatches();
+            ClearMatchForm();
+        }
+
+        private void UpdateWinnerComboItems()
+        {
+            cmbMatchWinner.Items.Clear();
+            cmbMatchWinner.Items.Add("TBD");
+            if (cmbMatchTeam1.SelectedValue != null && cmbMatchTeam2.SelectedValue != null)
+            {
+                string team1 = cmbMatchTeam1.Text;
+                string team2 = cmbMatchTeam2.Text;
+                if (!string.IsNullOrEmpty(team1)) cmbMatchWinner.Items.Add(team1);
+                if (!string.IsNullOrEmpty(team2)) cmbMatchWinner.Items.Add(team2);
+            }
+            if (cmbMatchWinner.Items.Count > 0) cmbMatchWinner.SelectedIndex = 0;
         }
 
 
@@ -826,29 +907,10 @@ namespace codmeis
             }
         }
 
-        private void cmbMatchTeam1_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            if (cmbMatchTeam1.SelectedValue != null && cmbMatchTeam2.SelectedValue != null &&
-        cmbMatchTeam1.SelectedValue == cmbMatchTeam2.SelectedValue)
-            {
-                int newIndex = (cmbMatchTeam2.SelectedIndex + 1) % cmbMatchTeam2.Items.Count;
-                cmbMatchTeam2.SelectedIndex = newIndex;
-            }
-        }
-
-        private void cmbMatchTeam2_SelectedIndexChanged(object sender, EventArgs e)
-        {
-            if (cmbMatchTeam1.SelectedValue != null && cmbMatchTeam2.SelectedValue != null &&
-        cmbMatchTeam1.SelectedValue == cmbMatchTeam2.SelectedValue)
-            {
-                int newIndex = (cmbMatchTeam1.SelectedIndex + 1) % cmbMatchTeam1.Items.Count;
-                cmbMatchTeam1.SelectedIndex = newIndex;
-            }
-        }
-
         private void btnDashboard_Click(object sender, EventArgs e)
         {
 
         }
+
     }
 }
